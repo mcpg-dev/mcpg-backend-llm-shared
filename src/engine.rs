@@ -625,9 +625,7 @@ impl ChatEngine {
                     .retry_with_corrective_message(messages, &format!("schema mismatch: {error}"))
                     .await;
             }
-            return Err(BackendError::Transport {
-                message: format!("schema validation failed: {error}"),
-            });
+            return Err(schema_mismatch("schema validation failed", &error));
         }
 
         Ok(parsed_first)
@@ -672,9 +670,10 @@ impl ChatEngine {
                 "mode" => "binding",
             )
             .increment(1);
-            return Err(BackendError::Transport {
-                message: format!("schema validation failed after retry: {error}"),
-            });
+            return Err(schema_mismatch(
+                "schema validation failed after retry",
+                &error,
+            ));
         }
         Ok(parsed)
     }
@@ -1099,9 +1098,7 @@ impl ChatEngine {
                 "mode" => "binding",
             )
             .increment(1);
-            return Err(BackendError::Transport {
-                message: format!("schema validation failed: {error}"),
-            });
+            return Err(schema_mismatch("schema validation failed", &error));
         }
         Ok(parsed)
     }
@@ -1166,6 +1163,25 @@ fn binding_error_from_provider(_binding_name: &str, err: ProviderError) -> Backe
         ProviderError::Malformed { message } => BackendError::Transport {
             message: format!("provider returned malformed response: {message}"),
         },
+    }
+}
+
+/// The error for a response that breaks the binding's `output_schema`. It names
+/// the keyword only, because the caller sees neither the response nor this
+/// schema.
+fn schema_mismatch(what: &str, error: &jsonschema::ValidationError<'_>) -> BackendError {
+    let keyword = match &error.kind {
+        // The schema `false` has no keyword; its path ends with a property name.
+        jsonschema::error::ValidationErrorKind::FalseSchema => "false",
+        _ => error
+            .schema_path
+            .as_str()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default(),
+    };
+    BackendError::Transport {
+        message: format!("{what}: the response breaks the rule `{keyword}` of the output schema"),
     }
 }
 
@@ -1594,6 +1610,46 @@ mod tests {
     #[test]
     fn parse_response_json_rejects_non_json() {
         assert!(parse_response_json("just text").is_err());
+    }
+
+    #[test]
+    fn a_schema_mismatch_names_the_keyword_only() {
+        const VALUE: &str = "ssn-123-45-6789";
+        for (schema, response, keyword) in [
+            (
+                json!({ "properties": { "account": { "type": "integer" } } }),
+                json!({ "account": VALUE }),
+                "type",
+            ),
+            (
+                json!({ "properties": { "account": { "enum": ["open"] } } }),
+                json!({ "account": VALUE }),
+                "enum",
+            ),
+            (
+                json!({ "properties": { "account": false } }),
+                json!({ "account": VALUE }),
+                "false",
+            ),
+            (
+                json!({ "properties": { "id": {} }, "additionalProperties": false }),
+                json!({ VALUE: 1 }),
+                "additionalProperties",
+            ),
+            (
+                json!({ "required": ["account"] }),
+                json!({ "id": VALUE }),
+                "required",
+            ),
+        ] {
+            let validator = compile_validator(&schema).unwrap();
+            let error = validator.validate(&response).unwrap_err();
+            let text = schema_mismatch("schema validation failed", &error).to_string();
+            assert!(text.contains(&format!("the rule `{keyword}`")), "{text}");
+            for hidden in [VALUE, "account", "open"] {
+                assert!(!text.contains(hidden), "{schema}: {text}");
+            }
+        }
     }
 
     #[test]
