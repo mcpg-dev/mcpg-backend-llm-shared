@@ -58,10 +58,18 @@ impl Templates {
         let tmpl = self
             .env
             .get_template(name)
-            .map_err(|e| format!("template '{name}' not found: {e}"))?;
+            .map_err(|_| format!("template '{name}' not found"))?;
         let value = MjValue::from_serialize(ctx);
-        tmpl.render(value)
-            .map_err(|e| format!("render '{name}': {e}"))
+        tmpl.render(value).map_err(|e| failure(name, &e))
+    }
+}
+
+/// The kind of the error and its line. The library's detail can hold a value
+/// of the template, and the caller of a tool reads this message.
+fn failure(name: &str, error: &MjError) -> String {
+    match error.line() {
+        Some(line) => format!("render '{name}': {} in line {line}", error.kind()),
+        None => format!("render '{name}': {}", error.kind()),
     }
 }
 
@@ -120,7 +128,24 @@ mod tests {
             },
         };
         let err = t.render("user", &ctx).unwrap_err();
-        assert!(err.contains("undefined") || err.contains("not"));
+        assert_eq!(err, "render 'user': undefined value in line 1");
+    }
+
+    #[test]
+    fn a_failure_does_not_quote_a_value() {
+        let t = Templates::compile("sys", "{{ 86421357 // input.n }}").unwrap();
+        let input = json!({"n": 0});
+        let ctx = TemplateContext {
+            input: &input,
+            meta: TemplateMeta {
+                backend_name: "b",
+                request_id: "r",
+                session_id: None,
+                timestamp_iso8601: "x".into(),
+            },
+        };
+        let err = t.render("user", &ctx).unwrap_err();
+        assert_eq!(err, "render 'user': invalid operation in line 1");
     }
 
     #[test]

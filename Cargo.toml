@@ -1,6 +1,6 @@
 [package]
 name = "mcpg-backend-llm-shared"
-version = "0.1.0-rc.28"
+version = "0.1.0-rc.30"
 license = "Apache-2.0"
 edition = "2024"
 description = "Provider-agnostic core for MCPG's per-provider LLM binding plugins: the canonical chat request/response and streaming shapes, the provider adapter traits, the shared chat engine (prompt rendering, tool-calling loop, JSON Schema validation, retries) and the shared config primitives. Provider wire formats live in the per-provider plugin crates."
